@@ -1640,6 +1640,8 @@ declare module 'claude-code' {
        *
        * The terminal draws it as without the prop; a desktop draws its native
        * close control at the site's trailing edge, the label its accessible name.
+       * A desktop may lay a band row that holds one out as a note, and set it aside
+       * while a card of its own shows.
        *
        * @example <Button role="dismiss" onPress={close}>Dismiss</Button>
        */
@@ -2072,8 +2074,8 @@ declare module 'claude-code' {
        *
        * It raises `ui.focus` as a Button's does. Without it the Client is still a
        * stop of that ring (Tab, `$.ui.focus` by `key`) once it listens for keys.
-       * In any other seat or site it is ignored and a click alone gives the keys.
-       * The terminal's so far: other surfaces draw the Client without it.
+       * In any other seat or site it is ignored, and on the terminal a click alone
+       * gives the keys. The desktop app reads it too, where supported.
        *
        * @example
        * <Client key="board" module="./board.tsx" flexGrow={1} autoFocus />
@@ -2173,8 +2175,9 @@ declare module 'claude-code' {
        * Sets the instance's key listener (one; a later call replaces it), reached
        * while it has the focus: a click, or a full pane's ring (Tab, `autoFocus`).
        *
-       * Escape returns the keys to the prompt. After a click it keeps them over an
-       * ask or a key that leaves its pane, until Escape or a click elsewhere.
+       * Escape returns the keys to the prompt. On the terminal, after a click it
+       * keeps them over an ask or a key that leaves its pane, until Escape or a
+       * click elsewhere.
        */
       onKey: (fn: (event: ClientKeyEvent) => void) => () => void;
       /**
@@ -3204,6 +3207,8 @@ declare module 'claude-code' {
            *
            * @remarks While the pane shown was opened `holdToasts`, by any plugin, it
            *   waits undrawn, its timer not started; past 50 waiting, an older leaves.
+           *   With no `place`, the line on the bar waits behind a warning of Claude
+           *   Code's, its timer not started, giving way there to the plugin's next.
            *   A headless or remote host is sent the text, and no removal.
            * @param text the line to show, its first 2000 characters drawn (10000
            *   remotely); an unpaired surrogate half in it is drawn as U+FFFD. Or
@@ -6591,6 +6596,14 @@ declare module 'claude-code' {
        * ahead of the rest, after its own. One in a cycle, or over one, stays; all
        * stay where a `prepend`, `append` or required plugin hooks this event.
        *
+       * It may call `on`: the hook stands inside the plugin's earlier ones, serves
+       * before this event settles, and stays if this one then fails. A fresh load
+       * starts from what `register` hooks, and this one registers it again.
+       *
+       * A `classic.SessionStart` hook registered at the first hears the start it
+       * missed, once, ahead of turn one, in the terminal, `-p` and the SDK; its
+       * `initialUserMessage` and `sessionTitle` come too late to count.
+       *
        * @example
        * on("session.start", ($, e, next) => $.tool.register(t).then(() => next(e)))
        */
@@ -6811,10 +6824,6 @@ declare module 'claude-code' {
        * Throwing or answering a wrong shape unloads it too, where another event's
        * hook is skipped. The steps beneath run once: a second `next` settles with
        * the first's, as does a second `next.to` of one tier.
-       *
-       * Ahead of a `register` that takes `$` it also runs over just the plugins
-       * before that one, and is skipped there if it fails, so a step that must
-       * hold catches its own error where a later plugin's noun is missing.
        */
       'engine.create': EngineCreateInput;
   };
@@ -9810,6 +9819,10 @@ declare module 'claude-code' {
    * in order, first outermost; a repeat throws. Returns the Registration.
    * No glob or negation hears `tool.run` or takes a `ui.key`: name each.
    *
+   * Call it in `register`, or in a `session.start` hook while that runs; any
+   * later call throws. In the hook, so does a pattern that selects
+   * `engine.create`, `plugin.register` or `session.start`.
+   *
    * A name this build does not know, or a glob that selects no event, refuses
    * the whole module. To span versions, state an `engines["claude-code"]` range
    * in plugin.json (honoured from 2.1.323; install and update pick the newest
@@ -10180,7 +10193,7 @@ declare module 'claude-code' {
        * The argument of `$.ui.view({ agentId })`: whose transcript the main view
        * is to show, none for the main conversation; rewritable and deniable.
        */
-      'ui.view': SiteView;
+      'ui.view': Pick<SiteView, 'agentId'>;
       /**
        * The argument of `$.ui.notify(text, { title, key, delayMs, at, untilBack })`,
        * `title` the plugin's name when left out or empty; rewritable, deniable,
@@ -10807,7 +10820,6 @@ declare module 'claude-code' {
        * made before they left seats nothing full again. One row naming the plugin
        * stays the surface's. A full pane takes the keys where there is a keyboard;
        * a surface that does not seat it is asked for none.
-       * On the terminal the open has to come within 10 seconds of their last act.
        *
        * The terminal seats it under the rules of `focus`. Escape, Ctrl+C, a chord
        * the person has bound (ctrl+x tab, ctrl+t) or any dialog that shows leaves;
@@ -10816,6 +10828,9 @@ declare module 'claude-code' {
        * any other such key does nothing. A dialog that takes the window takes no
        * Yes until the keys have been still a moment. Off the fullscreen layout it
        * is the tallest inline seat, and props say `inline`.
+       * Where supported, the desktop app's Code tab seats it as the pane's
+       * expanded view, in the window whose person just sent or pressed; Escape,
+       * collapsing it, or text or a paste the pane does not use leaves.
        *
        * @remarks Each open sets it anew. A `ui.open` hook may set or drop it. An
        *   unasked open keeps a standing `"full"` (a retitle) but never earns one;
@@ -14151,39 +14166,21 @@ declare module 'claude-code' {
   };
 
   /**
-   * The hooks module's entry: `export function register(on, options, $)`. `on`
+   * The hooks module's entry: `export function register(on, options)`. `on`
    * registers hooks; `options` is the plugin's configuration (PluginOptions).
    *
    * The options are fixed for this activation: a change to them reloads the
    * plugin and `register` runs again with the new object. Hooks close over it.
    * Its return is dropped, a promise awaited: `on => on(...)` is a module.
    *
-   * A third parameter named `$`, plainly, is handed the engine interface, so
-   * `register` can read or fetch and then choose what to hook; under any other
-   * name it is handed nothing. The plugin is admitted first (`plugin.register`),
-   * in trust order: the built-ins, the organization's plugins, a person's, each
-   * in chain order. The hooks of those before it see its calls, and `$` has the
-   * nouns they left on it, no later plugin's; a hook's own `$` is the full one.
-   * The load waits, and skips one that throws or takes over 10 seconds.
-   *
-   * What answers in `register`: `$.clock`, `$.env`, `$.fs`, `$.settings`,
-   * `$.state`, `$.store`, `$.telemetry`, `$.wasm`, `$.ui.log`; `$.http`'s `fetch`
-   * and `stream`; `$.process`'s `run`, `spawn` and `hookEnv`; `$.model`'s
-   * `complete`, `stream` and `classify`; `$.session`'s `cwd`, `root`, `id`,
-   * `identity`, `info`, `machine`, `model`, `redact`, `surface`, `surfaces`,
-   * `turns`, `version` and `waitUntil`; an earlier plugin's nouns. Every other
-   * call (`$.ui.ask`, `$.tool.call`, each `register` verb) is refused there:
-   * make it in a `session.start` hook.
+   * `on` also works while a `session.start` hook of the plugin's runs, for a
+   * hook that depends on what `$` answers there. A hook that must hear
+   * everything from the start belongs here: a later one missed what came first.
    *
    * @example
    * on("tool.call", ($, e, next) => e.tool === "Bash" ? { deny: "no" } : next(e))
-   * @example
-   * export async function register(on, options, $) {
-   *   const { text } = await $.http.fetch("https://example.com/features")
-   *   if (JSON.parse(text).guard) on("tool.call", () => ({ deny: "no" }))
-   * }
    */
-  export type Register = (on: On, options: PluginOptions, ...engine: EngineInterface[]) => unknown;
+  export type Register = (on: On, options: PluginOptions) => unknown;
 
   /**
    * A ToolSpec as `$.tool.register` hands it on: the input schema filled in,
@@ -14207,9 +14204,9 @@ declare module 'claude-code' {
    * What `on(...)` returns for a hook of type `F`: the registration, which
    * takes one `.catch` (CatchHandler); without it a failed hook is absent.
    *
-   * A second `.catch` on one registration throws, as does one after
-   * register() returned and one on `engine.create`, whose hook has no budget
-   * and whose failure is the load's.
+   * It goes on the same statement as its `on`: one added later throws, as do
+   * a second on one registration and one on `engine.create`, whose hook has no
+   * budget and whose failure is the load's.
    *
    * @remarks A guard judges before it calls `next` and carries one, or what
    *   it judges goes on when it fails: refuse where `next` was not called.
@@ -15310,10 +15307,10 @@ declare module 'claude-code' {
        * `next(e)` draws the logo. A hook hides it by answering an empty `Box`,
        * which leaves no blank row, or draws its own tree. Where the answer does
        * not hold the logo, the engine still draws one dim line after it with what
-       * the person must see: a warning about their access, an expired trial, and
-       * the Remote Control status where no footer shows it. The props are the text
-       * the logo shows, before it is cut to the terminal's width. All are
-       * read-only: the logo draws the engine's own whatever a rewrite carries.
+       * the person must see: an expired trial, and the Remote Control status
+       * where no footer shows it. The props are the text the logo shows, before it
+       * is cut to the terminal's width. All are read-only: the logo draws the
+       * engine's own whatever a rewrite carries.
        *
        * @remarks The logo shows until the first answer lands. On the main screen,
        *   a header whose first row scrolled out of view takes no answer, a first
@@ -15563,8 +15560,9 @@ declare module 'claude-code' {
            * (no `agentId`) or one agent's, opened from the tasks list.
            *
            * The same band under either; a switch re-runs the hook with the new
-           * view. Read-only: a rewrite carries it on as received; one that changes
-           * or drops it is refused, the hook that passed it failing.
+           * view, as does a flip of its `isScrolledBack`. Read-only: a rewrite
+           * carries it on as received; one that changes or drops it is refused, the
+           * hook that passed it failing.
            */
           view: SiteView;
       };
@@ -18450,7 +18448,7 @@ declare module 'claude-code' {
    * Which transcript the person has on screen where a site draws: the main
    * conversation's, or one agent's, opened from the tasks list.
    *
-   * A site reads it: a switch re-runs the site's hooks with the new view, the
+   * A site reads it: a change re-runs the site's hooks with the new view, the
    * site itself staying where it is. `$.ui.view` takes the same shape to ask
    * for a switch, which only the person's own input brings about.
    */
@@ -18462,6 +18460,19 @@ declare module 'claude-code' {
        * Absent while the main conversation is in view. Read-only on a site.
        */
       agentId?: string;
+      /**
+       * True while that transcript is scrolled back, away from its foot; false at
+       * the foot. Absent where the surface does not say.
+       *
+       * The site's hooks run again as it flips, never for a scrolled row; rows the
+       * transcript gives up at its foot are no scroll. Keep the drawing's size the
+       * same either way: a band's height or a cell's width moves the foot.
+       * Read-only on a site; `$.ui.view` passes over it.
+       *
+       * @example
+       * const dimColor = e.props.view.isScrolledBack === true
+       */
+      isScrolledBack?: boolean;
   };
 
   /**
@@ -22095,6 +22106,8 @@ declare module 'claude-code' {
       /**
        * The element's `key`: a `Button`, `Input`, `Select` or, in a pane seated
        * `"full"`, `Client` this plugin drew there; of several under one key, the first.
+       * A desktop that supports it takes the move at once, and hands a `Client` the
+       * keys when it listens for them.
        *
        * One the site's next drawing brings is waited for, bounded, except from
        * inside that drawing's own hook, which cannot wait on itself; one it
