@@ -2286,7 +2286,7 @@ declare module 'claude-code' {
        * Whether the viewer asked for less motion; false where the surface does
        * not report it. A change calls the function once more.
        *
-       * The terminal's reduce-motion setting or, where it's unset, a Mac's own;
+       * The terminal's reduce-motion setting or, where it's unset, the computer's;
        * on Desktop the app's motion or animation setting, or the system's
        * preference. Timers run on.
        *
@@ -3760,8 +3760,8 @@ declare module 'claude-code' {
            */
           play: (clip: AudioClip, options?: PlayOptions) => Promise<void>;
           /**
-           * Speaks `text` with the platform's own synthesizer (`say` on macOS).
-           * Plain text.
+           * Speaks `text` with the platform's own synthesizer (`say` on macOS,
+           * System.Speech on Windows; Linux and WSL have none). Plain text.
            *
            * Utterances are queued among themselves; clips are not. Resolves when
            * the utterance has ended; rejects, naming the cause, when there is no
@@ -5887,6 +5887,8 @@ declare module 'claude-code' {
        * A call sent to another machine to decide is heard, and only tightened.
        * On a call to the person's devices from off their machine a hook only
        * tightens, here, at `tool.judge` and at the classic permission events.
+       * A hook's own allow, here or at `tool.judge`, runs a sandboxed command without
+       * opening the hosts in its `allowed_domains`: leave such a call to `next(e)`.
        *
        * @remarks A guard that fails is skipped, leaving the verdict beneath.
        *   Nothing has run, so give it `.catch(() => ({ decision: "deny" }))`.
@@ -6295,6 +6297,9 @@ declare module 'claude-code' {
        * The ids depend on the prompt composed (`lean`, `bare` in `e.traits`): read
        * them off `next(e)`. Append (as `session`), replace, reorder or drop; a list
        * with a `shared` section after a `session` one skips the hook.
+       *
+       * A thread keeps the prompt it recorded, for the prompt cache, and a changed
+       * answer is not sent while that stands. Say what changes with `$.session.append`.
        */
       'prompt.compose': PromptComposeInput;
       /**
@@ -8244,10 +8249,12 @@ declare module 'claude-code' {
 
   /**
    * The props of `Image`, every surface's picture leaf: pixels over a box of
-   * cells where the terminal can (kitty and Ghostty, or iTerm2 3.5 and
-   * later for `png` and `rgba` bytes under fullscreen rendering; inside tmux
-   * too, for bytes only, with tmux's `allow-passthrough` and `focus-events`
-   * on), the `alt` elsewhere.
+   * cells where the terminal can (kitty and Ghostty, or WezTerm and iTerm2 3.5
+   * and later for `png` and `rgba` bytes under fullscreen rendering; all but
+   * WezTerm inside tmux too, for bytes only, with tmux's `allow-passthrough` and
+   * `focus-events` on), the `alt` elsewhere, WezTerm on Windows, in WSL or over
+   * SSH included. iTerm2 and WezTerm can leave a box blank while part of it is
+   * out of view.
    *
    * A desktop draws `png` and `rgba` bytes as a still picture, fitted in the box
    * and centred. It draws the `alt` for a `file` or `shm` source, a PNG over
@@ -8278,7 +8285,8 @@ declare module 'claude-code' {
        */
       source: ImageSource;
       /** How many columns wide, 1 to 255, as a Box's `width` counts them; the
-       * terminal scales the picture to fill the box, a desktop keeps its aspect. */
+       * picture is scaled to the box. iTerm2 and a desktop keep its aspect, and
+       * WezTerm does to the nearest cell. */
       columns: number;
       /**
        * How many rows tall, 1 to 255, as a Box's `height` counts them.
@@ -9845,6 +9853,8 @@ declare module 'claude-code' {
    * Each call runs the hooks below again; core is the last, and below it `next`
    * rejects. Called with no argument it rejects, naming the hook. A hook that
    * returns without calling it ends the chain; returning nothing is a failure.
+   * A hook that answers while its `next(e)` still runs should `.catch` that promise:
+   * a later rejection is otherwise unhandled, which fails `claude plugin test`.
    *
    * @template S what `next.is(pattern, e)` narrows `e` to, per event: the event's
    *   argument, or, under a matcher, that argument narrowed by it (MatchedHook)
@@ -12854,7 +12864,9 @@ declare module 'claude-code' {
        */
       cwd?: string;
       /**
-       * Variables set over the host process's own environment.
+       * Variables set over the host process's own environment. On macOS and Linux a
+       * `PATH` here is also where a bare `argv[0]` is looked up, though `git` may
+       * ignore it. Windows looks on the host's own.
        */
       env?: Record<string, string>;
       /**
@@ -12968,7 +12980,9 @@ declare module 'claude-code' {
        */
       cwd?: string;
       /**
-       * Variables set over the host process's own environment.
+       * Variables set over the host process's own environment. On macOS and Linux a
+       * `PATH` here is also where a bare `argv[0]` is looked up, though `git` may
+       * ignore it. Windows looks on the host's own.
        */
       env?: Record<string, string>;
       /**
@@ -13228,7 +13242,7 @@ declare module 'claude-code' {
   export type PromptCacheChange = 'system_prompt_changed' | 'tools_changed' | 'model_changed' | 'fast_mode_changed' | 'cache_scope_or_ttl_changed' | 'betas_changed' | 'effort_changed' | 'thinking_mode_changed' | 'thinking_display_changed' | 'auto_mode_changed' | 'overage_changed' | 'extra_body_changed' | 'defer_loading_changed' | 'messages_rewritten';
 
   /**
-   * The likely cause of a prompt cache miss: what the client changed, else
+   * The likely cause of a prompt cache miss: what the client changed or
    * that the cache had expired, else a guess at the server, else none.
    */
   export type PromptCacheMissCause = PromptCacheChange | 'ttl_expired_5m' | 'ttl_expired_1h' | 'likely_server_side' | 'unknown';
@@ -15308,6 +15322,11 @@ declare module 'claude-code' {
        *
        * A rewrite changes the drawing and leaves the stored message alone
        * (ctrl+o). `isSummary` tells the two apart.
+       *
+       * To draw one part itself, a hook stacks its own tree in a Box with the other
+       * parts of `text` as `Markdown`; a `mono` Text keeps columns lined up. On the
+       * terminal it can call `next` once for each of those parts instead, with
+       * `isFirstOfReply` false after the first. Other surfaces draw one `next` answer.
        *
        * Raised on every attached surface.
        */
@@ -17421,6 +17440,7 @@ declare module 'claude-code' {
    * One short wall-clock bound (1.5 s by default) covers every hook, its `$`
    * waits and core, and `next.budget` reads it: at it `next.signal` aborts, a
    * `$` call in flight with it; only a process a command let go of outlives it.
+   * The person can set the bound with `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`.
    */
   export type SessionEndInput = {
       /**
@@ -18490,8 +18510,11 @@ declare module 'claude-code' {
        */
       surface: RenderSurface | null;
       /**
-       * Whether a person is at the prompt: true under the REPL, false for a `-p`
-       * run or the SDK.
+       * Whether a person is at the terminal's prompt: true under the REPL, false for
+       * a `-p` run or the SDK, and so in the desktop app and VS Code too.
+       *
+       * To start work only once something can draw it, read `$.session.surfaces()`
+       * and hook `session.attach`.
        */
       isInteractive: boolean;
   };
@@ -19091,6 +19114,9 @@ declare module 'claude-code' {
       /**
        * The system voice's exact name as the platform lists it (`Samantha`, or the
        * name of a voice you installed). Absent: the synthesizer's default voice.
+       *
+       * On Windows, as System.Speech's `GetInstalledVoices()` lists it
+       * (`Microsoft Zira Desktop`).
        */
       voice?: string;
       /**
@@ -19130,7 +19156,7 @@ declare module 'claude-code' {
    */
   export type SpeakResult = {
       /**
-       * Which synthesizer spoke: `system`, the platform's own (`say` on macOS).
+       * Which synthesizer spoke: `system`, the platform's own.
        */
       via: 'system';
   };
@@ -19323,7 +19349,7 @@ declare module 'claude-code' {
       hook_event_name: 'Stop';
       stop_hook_active: boolean;
       /**
-       * Text content of the last assistant message before stopping. Avoids the need to read and parse the transcript file.
+       * Text content of the last assistant message before stopping. Avoids the need to read and parse the transcript file. With an output schema and a main agent whose `tools` list omits StructuredOutput, its first line can be the JSON answer.
        */
       last_assistant_message?: string;
       /**
@@ -19529,7 +19555,7 @@ declare module 'claude-code' {
       agent_transcript_path: string;
       agent_type: string;
       /**
-       * Text content of the last assistant message before stopping. If the subagent ended by reporting through a tool, this is that report instead, as a JSON string for structured output. Avoids the need to read and parse the transcript file.
+       * Text content of the last assistant message before stopping. If the subagent ended by reporting through the SubagentHandback tool, this is that report instead. Avoids the need to read and parse the transcript file.
        */
       last_assistant_message?: string;
       /**
