@@ -1218,6 +1218,10 @@ declare module 'claude-code' {
       transcript_path: string;
       cwd: string;
       /**
+       * Absolute path of the folder this session works from: the one it started in, or the one it was last moved to, such as a worktree. EnterWorktree, ExitWorktree, /cd, a resume and the app that runs the session can move it. A shell `cd` changes only `cwd`. $CLAUDE_PROJECT_DIR stays the same after EnterWorktree and /cd, except in hooks from the settings of the folder that /cd moved to. A subagent in its own worktree gets that worktree in `cwd` and the session's folder here. Claude can move the session itself, so this does not prove that a person approved the folder. On a resume, SessionStart hooks can run before the session moves, and then get the earlier folder. A hook that blocks by this field should also block when it is missing: in older versions, in a session that Anthropic's server runs with nothing on disk, in a hook for another machine's tool call or session, in a WorktreeCreate or WorktreeRemove hook that Claude Desktop runs itself, whose `cwd` is the repository, and in a WorktreeRemove command or HTTP hook for a folder that is not trusted, other than your home folder.
+       */
+      session_root_dir?: string;
+      /**
        * UUID correlating a user prompt with all subsequent events until the next prompt. Same value emitted on OpenTelemetry events as the `prompt.id` attribute, so hook output can be joined to OTel events at prompt grain. Absent until the first user input of the process lifetime.
        */
       prompt_id?: string;
@@ -20105,6 +20109,11 @@ declare module 'claude-code' {
    * `bg-user-message` and `text-user-message` for the person's, and
    * `bg-assistant-message` and `text-assistant-message` for Claude's. A message's
    * own rule in `ThemeStyle` wins over them, and any rule may name them.
+   *
+   * It also reads `bg-title-bar`, the color of the title bar in a floating window that
+   * shows the session. The app draws it as a tint, as strong as the titles stay readable on.
+   * The main window doesn't use it. A color that the person gives the window, or its
+   * project's color, wins over it, and in split view the first session's is used.
    */
   export type ThemeColorInputs = {
       [token: string]: `#${string}`;
