@@ -13,6 +13,7 @@ import { completes } from './completes'
 import { dataOf } from './data-of'
 import { holdsOnlyWords } from './holds-only-words'
 import { isDrawnAlike } from './is-drawn-alike'
+import { leavesGapsOverTime } from './leaves-gaps-over-time'
 
 /**
  * Turns a tool result and a chart call into the series to draw. After the
@@ -65,9 +66,33 @@ export function readData(
   const isReadInFull =
     needsSeries ||
     (meantTables.length > 0 && !meantTables.some(table => table.unparsedLines))
-  const fullTables = isReadInFull
+  const spanningTables = isReadInFull
     ? usualTables
     : Tables.tablesOfText(text, false, true, columnsOf)
+  const isLastTry =
+    request.x !== undefined &&
+    ![...usualTables, ...spanningTables].some(holdsTheNames)
+  const lastTables = isLastTry
+    ? Tables.tablesOfText(text, false, true, columnsOf, true)
+    : []
+  const lastMeantTables = lastTables.filter(holdsTheNames)
+  // A record with a value and no x may be a part, such as a cost with no team,
+  // or the total. Only the model can tell, so the chart is refused.
+  const mayLackABar = lastMeantTables.some(table => {
+    const roles = Casting.rolesOf(table, request)
+
+    return (
+      'form' in roles &&
+      roles.form === 'bars' &&
+      roles.y.some(name => table.incompleteColumns?.includes(name))
+    )
+  })
+  // If the last try makes no good chart, the refusal is of the tables before.
+  const isLastTryGood =
+    lastMeantTables.length > 0 &&
+    !mayLackABar &&
+    !lastMeantTables.some(table => leavesGapsOverTime(table, request))
+  const fullTables = isLastTryGood ? lastTables : spanningTables
   const [usualTable] = candidateTables(usualTables, request)
   const [fullTable, ...otherFullTables] = candidateTables(fullTables, request)
   const fullData = fullTable && dataOf(fullTable, request, clock)
@@ -137,7 +162,8 @@ export function readData(
   const data = dataOf(table, request, clock)
   const unparsedLines = table.unparsedLines ?? 0
   const otherTables = tables.filter(
-    other => other !== table && !holdsOnlyWords(other),
+    other =>
+      other !== table && (tables === lastTables || !holdsOnlyWords(other)),
   )
   const hasOtherTables = otherTables.length > 0
   const hasLooseLines = unparsedLines > 0
